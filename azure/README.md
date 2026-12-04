@@ -1,0 +1,140 @@
+# CodeBarometer for Azure Pipelines
+
+The template for the CodeBarometer scan in Azure Pipelines. You add it once per repository and reference it by tag:
+within version 1, `v1` only receives additions that do not change existing pipelines. Pinning and versions: see the
+[overview](../README.md#versions-and-pinning).
+
+The template adds a Linux job of its own (`ubuntu-latest`). It runs next to your other jobs, including Windows
+builds; your build itself does not have to change.
+
+## Getting started
+
+```yaml
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+schedules:
+  - cron: "30 2 * * 0"        # weekly, Sunday 02:30 UTC
+    displayName: CodeBarometer weekly scan
+    branches:
+      include: [main]
+    always: true              # scan even without a new commit
+
+resources:
+  repositories:
+    - repository: cb
+      type: github
+      name: TreeSolidSystems/codebarometer-ci
+      ref: refs/tags/v1
+      endpoint: codebarometer-github   # GitHub service connection, see below
+
+jobs:
+  - template: azure/templates/codebarometer.yml@cb
+    parameters:
+      serverUrl: https://<instance>.codebarometer.com
+```
+
+A complete example with a Windows build is in [`examples/azure-pipelines.yml`](examples/azure-pipelines.yml).
+
+Prerequisites:
+
+1. **Secret pipeline variables** (or a variable group, shared only with the scan pipelines):
+   `CODEBAROMETER_TOKEN` (runner token from the CodeBarometer web interface, one per repository) and
+   `CODEBAROMETER_AUTHOR_SALT` (the same value in all repositories).
+2. **GitHub service connection** for `resources.repositories`: Azure Pipelines requires one even for public GitHub
+   repositories (Project settings > Service connections > GitHub, read access is enough). If you do not want a
+   connection to GitHub, import this repository into Azure Repos and reference it with `type: git` and
+   `name: <project>/codebarometer-ci`; you then pull updates yourself. The template path stays
+   `azure/templates/codebarometer.yml`.
+3. **Permissions for the pull request comment and status:** the build service identity needs "Contribute to pull
+   requests". For a blocking gate: branch policy > status check, genre `codebarometer`, name `quality-gate`.
+
+## Scheduled scans
+
+The schedule lives in your pipeline file, because Azure Pipelines accepts `schedules:` only there, not in a template.
+Weekly is enough: between scans the platform re-evaluates stored results (new vulnerabilities, end-of-life dates).
+`always: true` makes the scan run even without a new commit. The time is UTC; the CodeBarometer web interface
+suggests a time per repository that spreads the scans over the night. If a pipeline does not report within the
+expected interval, the web interface shows "Pipeline not reporting".
+
+## What the template does
+
+1. Checkout with full history, then your `preSteps`.
+2. Fetch short-lived pull credentials for the scanner image from your platform with the runner token, and log in.
+3. Pull the image and **verify its cosign signature**. Without a valid signature the job stops.
+4. Start the scanner from exactly the verified digest, in a read-only container without extra privileges. The token
+   reaches it only as the environment variable `CB_TOKEN`. The scanner posts the pull request comment and status and
+   applies the gate; the result is attached as a pipeline artifact.
+
+## Parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `serverUrl` | empty | address of the platform; empty: pipeline variable `CB_SERVER_URL` |
+| `tokenVariable` | `CODEBAROMETER_TOKEN` | name of the secret variable holding the runner token |
+| `saltVariable` | `CODEBAROMETER_AUTHOR_SALT` | name of the secret variable holding the salt |
+| `scannerVersion` | `1` | image tag: a major version (follows every release of that major) or an exact version, e.g. `1.0.0` |
+| `imageRepository` | empty | your own image repository without a tag (self-hosted, mirror), pulled without the platform login; log in to it in `preSteps` (for example `Docker@2` with `command: login`) |
+| `verifySignature` | `true` | verify the cosign signature |
+| `certificateIdentityRegexp` | CodeBarometer's release workflow | expected signer; keep the default |
+| `gate` | `fail` | `fail`: pipeline fails when the gate is not passed; `warn`: warning only; `off`: report only |
+| `failOnLicence` | `false` | fail the job when the product license does not allow the scan, instead of a warning |
+| `sbomPath` | empty | build SBOM (file, directory or pattern) in the repository, see below |
+| `preSteps` | empty | steps before the scan, e.g. download an SBOM artifact or log in to your own registry |
+| `dependsOn`, `pool` | none, `ubuntu-latest` | job settings |
+
+## Language
+
+Messages of the template, the pull request comment and the status follow the pipeline variable `CB_LANG`: `en` for
+English, `de` for German. Without the variable the scanner uses the report language of your organization on the
+platform; messages the template writes before the scanner runs are German then. Set `CB_LANG: en` in your pipeline
+variables for English throughout.
+
+## Transitive dependencies from Maven and Gradle (SBOM)
+
+Without an SBOM the scanner reads dependencies from lock files and manifests. Maven and Gradle usually have no lock
+file; the list is only complete with a CycloneDX SBOM from your build. Generate it where your build runs and hand it
+over with `sbomPath`:
+
+- **Maven:** `mvn org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DoutputFormat=json` writes
+  `target/bom.json`, without a change to your `pom.xml`.
+- **Gradle:** apply the plugin `org.cyclonedx.bom` and run `cyclonedxBom`; the files are `build/reports/**/bom.json`.
+- **From another job** (such as the Windows build): publish the SBOM there as a pipeline artifact and download it into
+  the repository in `preSteps`:
+
+  ```yaml
+  - template: azure/templates/codebarometer.yml@cb
+    parameters:
+      serverUrl: https://<instance>.codebarometer.com
+      dependsOn: [build]
+      preSteps:
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            artifact: sbom
+            path: $(Build.SourcesDirectory)/.sbom
+      sbomPath: .sbom
+  ```
+
+## Results
+
+| Situation | Job |
+|---|---|
+| scan transmitted, gate passed | succeeds |
+| gate not passed | fails (`gate: fail`), succeeds with issues (`gate: warn`) or ignores it (`gate: off`) |
+| address or token missing, token rejected | fails, with a message naming the variable |
+| platform not reachable | succeeds with issues: no gate and no comment for this commit |
+| product license does not allow the scan | succeeds with issues (fails with `failOnLicence: true`) |
+
+## Repository, tags and pinning
+
+Always reference a tag, never `main` or a branch: leaving out `ref:` means the default branch in Azure Pipelines.
+`refs/tags/v1` follows version 1, an exact tag such as `refs/tags/v1.2.0` never moves. Details: the
+[overview](../README.md#versions-and-pinning) and [SECURITY.md](../SECURITY.md).
+
+## License
+
+Apache License 2.0, see [LICENSE](../LICENSE) and [NOTICE](../NOTICE).

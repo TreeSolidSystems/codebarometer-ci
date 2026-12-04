@@ -1,0 +1,94 @@
+# CodeBarometer scan for Azure Pipelines, v1. Pulls the signed scanner image and starts it; the image does the rest.
+# Usage and parameters: azure/README.md. Within v1 only additive changes are made.
+parameters:
+  - { name: serverUrl, type: string, default: '' }                  # empty: pipeline variable CB_SERVER_URL
+  - { name: tokenVariable, type: string, default: CODEBAROMETER_TOKEN }
+  - { name: saltVariable, type: string, default: CODEBAROMETER_AUTHOR_SALT }
+  - { name: scannerVersion, type: string, default: '1' }
+  - { name: imageRepository, type: string, default: '' }            # own registry or mirror, pulled without platform login
+  - { name: verifySignature, type: boolean, default: true }
+  - name: certificateIdentityRegexp
+    type: string
+    default: '^https://github\.com/TreeSolidSystems/codebarometer/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$'
+  - { name: gate, type: string, default: fail, values: [fail, warn, 'off'] }
+  - { name: failOnLicence, type: boolean, default: false }
+  - { name: sbomPath, type: string, default: '' }                   # SBOM file, directory or glob in the repository
+  - { name: preSteps, type: stepList, default: [] }
+  - { name: dependsOn, type: object, default: [] }
+  - { name: pool, type: object, default: { vmImage: ubuntu-latest } }
+
+jobs:
+  - job: codebarometer
+    displayName: CodeBarometer
+    pool: ${{ parameters.pool }}
+    dependsOn: ${{ parameters.dependsOn }}
+    steps:
+      - checkout: self
+        fetchDepth: "0"
+        persistCredentials: "false"
+      - ${{ each step in parameters.preSteps }}:
+        - ${{ step }}
+      - script: |
+          set -eu
+          t() { if [ "${CB_LANG:-}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+          fail() { echo "##vso[task.logissue type=error]CodeBarometer: $1"; exit "$2"; }
+          skip() { echo "##vso[task.logissue type=warning]CodeBarometer: $1"; echo "##vso[task.complete result=SucceededWithIssues;]"; exit 0; }
+          for name in CB_TOKEN CB_SERVER_URL CB_AUTHOR_SALT CB_AZURE_PAT; do case "${!name}" in '$('*) export "$name=" ;; esac; done
+          [ -n "$CB_SERVER_URL" ] && [ -n "$CB_TOKEN" ] || fail "$(t "serverUrl oder Runner-Token ($CB_TOKEN_VARIABLE) fehlt." "serverUrl or runner token ($CB_TOKEN_VARIABLE) is missing.")" 2
+          tmp="$(Agent.TempDirectory)"; image="$CB_IMAGE_REPOSITORY"
+          if [ -z "$image" ]; then
+            code=$(curl -sS --proto '=https' -o "$tmp/cb-login.json" -w '%{http_code}' -X POST -H "Authorization: Bearer $CB_TOKEN" \
+              "${CB_SERVER_URL%/}/api/v1/runner/registry-credentials") || code=000
+            case "$code" in
+              200) ;;
+              401) fail "$(t "Die Plattform hat das Runner-Token abgelehnt. Aktualisieren Sie $CB_TOKEN_VARIABLE." "The platform rejected the runner token. Update $CB_TOKEN_VARIABLE.")" 5 ;;
+              403) [ "$CB_FAIL_ON_LICENCE" != True ] || fail "$(t "Die Produktlizenz erlaubt den Scan nicht." "The product license does not allow the scan.")" 4
+                   skip "$(t "Kein Scan: Die Produktlizenz erlaubt ihn nicht. Informieren Sie die Administration." "No scan: the product license does not allow it. Contact your administrator.")" ;;
+              000|5*) skip "$(t "Kein Scan: Plattform nicht erreichbar (HTTP $code)." "No scan: platform not reachable (HTTP $code).")" ;;
+              *) fail "$(t "Keine Zugangsdaten von der Plattform (HTTP $code). Ohne Registry der Plattform: imageRepository setzen." "No credentials from the platform (HTTP $code). Without a platform registry: set imageRepository.")" 1 ;;
+            esac
+            read -r registry username password image < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(*(d[k] for k in ("registry","username","password","image")))' "$tmp/cb-login.json")
+            rm -f "$tmp/cb-login.json"; echo "##vso[task.setsecret]$password"
+            printf '%s' "$password" | docker login --username "$username" --password-stdin "${registry%%/*}"
+            image="${image%@*}"; case "${image##*/}" in *:*) image="${image%:*}" ;; esac
+          fi
+          docker pull --quiet "$image:$CB_SCANNER_VERSION"
+          ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$CB_SCANNER_VERSION" | grep -m1 -F "$image@sha256:") || fail "no digest for $image" 1
+          if [ "$CB_VERIFY_SIGNATURE" = True ]; then
+            case "$(uname -m)" in
+              x86_64) arch=amd64 sum=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa ;;
+              *) arch=arm64 sum=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2 ;;
+            esac
+            curl -fsSL --proto '=https' -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign-linux-$arch"
+            echo "$sum  $tmp/cosign" | sha256sum -c --quiet - && chmod 755 "$tmp/cosign"
+            "$tmp/cosign" verify --certificate-identity-regexp "$CB_CERT_IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" > /dev/null \
+              || fail "$(t "Signatur von $ref ungültig, kein Scan." "Signature of $ref is not valid, no scan.")" 1
+          fi
+          mkdir -p "$tmp/cb" && chmod 777 "$tmp/cb" && echo "##vso[task.setvariable variable=CB_OUT]$tmp/cb"
+          docker run --rm --read-only --tmpfs /tmp:rw,exec,nosuid,size=2g --cap-drop ALL --security-opt no-new-privileges \
+            -e HOME=/tmp -e CB_TOKEN -e CB_SERVER_URL -e CB_AUTHOR_SALT -e CB_TOKEN_VARIABLE -e CB_LANG -e CB_AZURE_PAT \
+            -e CB_AZURE_ITERATION_ID -e TF_BUILD -e SYSTEM_ACCESSTOKEN -e SYSTEM_COLLECTIONURI -e SYSTEM_TEAMPROJECT \
+            -e SYSTEM_PULLREQUEST_PULLREQUESTID -e SYSTEM_PULLREQUEST_TARGETBRANCH -e BUILD_REASON -e BUILD_SOURCEBRANCH \
+            -e BUILD_REPOSITORY_PROVIDER -e BUILD_REPOSITORY_NAME -e BUILD_REPOSITORY_ID \
+            -v "$(Build.SourcesDirectory):/workspace:ro" -v "$tmp/cb:/out" --entrypoint python3 "$ref" \
+            /opt/cb/ci/ci_run.py azure --gate "$CB_GATE" --fail-on-licence "$CB_FAIL_ON_LICENCE" --sbom-path "$CB_SBOM_PATH"
+        displayName: Scan
+        env:
+          CB_TOKEN: $(${{ parameters.tokenVariable }})
+          CB_TOKEN_VARIABLE: ${{ parameters.tokenVariable }}
+          CB_SERVER_URL: ${{ coalesce(parameters.serverUrl, '$(CB_SERVER_URL)') }}
+          CB_AUTHOR_SALT: $(${{ parameters.saltVariable }})
+          CB_AZURE_PAT: $(CB_AZURE_PAT)
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          CB_SCANNER_VERSION: ${{ parameters.scannerVersion }}
+          CB_IMAGE_REPOSITORY: ${{ parameters.imageRepository }}
+          CB_VERIFY_SIGNATURE: ${{ parameters.verifySignature }}
+          CB_CERT_IDENTITY: ${{ parameters.certificateIdentityRegexp }}
+          CB_GATE: ${{ parameters.gate }}
+          CB_FAIL_ON_LICENCE: ${{ parameters.failOnLicence }}
+          CB_SBOM_PATH: ${{ parameters.sbomPath }}
+      - publish: $(CB_OUT)
+        artifact: codebarometer-$(System.JobAttempt)
+        displayName: Publish result
+        condition: and(always(), ne(variables['CB_OUT'], ''))

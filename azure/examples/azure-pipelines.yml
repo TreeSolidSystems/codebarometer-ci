@@ -1,0 +1,51 @@
+# Example pipeline of a customer repository: a Windows build and the CodeBarometer scan side by side.
+# The scan job runs on its own Linux agent (ubuntu-latest), the build stays on Windows.
+# Secret pipeline variables (or a variable group): CODEBAROMETER_TOKEN (runner token), CODEBAROMETER_AUTHOR_SALT.
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+# Weekly scheduled scan of the main line (cron in UTC, here Sunday 02:30). always: true scans even when nothing was
+# pushed: new vulnerabilities and end-of-life dates appear without a code change. Azure Pipelines only accepts
+# schedules in the pipeline file itself, not in a template.
+schedules:
+  - cron: "30 2 * * 0"
+    displayName: CodeBarometer weekly scan
+    branches:
+      include: [main]
+    always: true
+
+resources:
+  repositories:
+    - repository: cb
+      type: github
+      name: TreeSolidSystems/codebarometer-ci
+      ref: refs/tags/v1
+      endpoint: codebarometer-github
+
+jobs:
+  - job: build
+    displayName: Build (Windows)
+    pool:
+      vmImage: windows-latest
+    steps:
+      - checkout: self
+      - script: call mvnw.cmd -B verify org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom -DoutputFormat=json
+        displayName: Build with SBOM (CycloneDX)
+      - publish: target/bom.json
+        artifact: sbom
+
+  - template: azure/templates/codebarometer.yml@cb
+    parameters:
+      serverUrl: https://acme.codebarometer.com
+      dependsOn: [build]
+      preSteps:
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            artifact: sbom
+            path: $(Build.SourcesDirectory)/.sbom
+      sbomPath: .sbom

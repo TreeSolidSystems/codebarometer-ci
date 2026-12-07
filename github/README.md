@@ -64,6 +64,11 @@ The scan covers the whole repository and reports to the pull request of a `pull_
 | `fail-on-licence` | `false` | fail the job when the product license does not allow the scan, instead of a warning |
 | `comment`, `check-run` | `true`, `true` | pull request comment and check run |
 | `coverage`, `imports`, `sboms` | empty | coverage reports, existing reports (SARIF, JUnit, ...) and build SBOMs, one per line |
+| `path` | `.` | directory to scan, relative to the repository (one component of a monorepo) |
+| `engines` | empty | run only these engines (ids, comma or line separated) |
+| `skip-engines` | empty | do not run these engines, for example `duplication, code-metrics` |
+| `history-days` | `90` | history window in days for history metrics |
+| `backfill-months` | `0` | also measure the last commit of each of the last N months, for trend lines from the first scan |
 | `language` | empty | `de` or `en`; empty follows the report language of your organization |
 | `scanner-version` | `1` | image tag: a major version or an exact version such as `1.0.0` |
 | `image-repository` | empty | your own image repository without a tag (mirror), pulled without the platform login; log in to it before with `docker/login-action` |
@@ -84,6 +89,17 @@ To feed GitHub code scanning, upload `result.sarif` from the directory of `resul
 | address or token missing, token rejected | fails, with a message |
 | platform not reachable | succeeds with a warning: no gate and no comment for this commit, check run `neutral` |
 | product license does not allow the scan | succeeds with a warning, `gate` is `skipped` (fails with `fail-on-licence: true`) |
+
+## Configuration in the repository
+
+Settings that belong to the code, not to the pipeline, go into `.cb.yml` at the root of your repository: gate
+conditions, excluded paths, engine settings and switching engines on or off for good. The platform's central gate
+policy can override the gate for all repositories. Reference: <https://docs.codebarometer.com/>.
+
+Engine ids for `engines` and `skip-engines`: the scan log lists every engine that was
+loaded, with its id (`Loaded engines: gitleaks 4, zizmor 1, …`).
+
+## Network
 
 The platform can restrict access by IP address. GitHub-hosted runners have changing addresses; use a self-hosted
 runner then.

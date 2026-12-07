@@ -38,7 +38,9 @@ jobs:
       serverUrl: https://<instance>.codebarometer.com
 ```
 
-A complete example with a Windows build is in [`examples/azure-pipelines.yml`](examples/azure-pipelines.yml).
+Examples: [`examples/azure-pipelines.yml`](examples/azure-pipelines.yml) (the scan alone) and
+[`examples/windows-build-with-sbom.yml`](examples/windows-build-with-sbom.yml) (a Windows build that hands its SBOM to the
+scan).
 
 Prerequisites:
 
@@ -83,16 +85,34 @@ expected interval, the web interface shows "Pipeline not reporting".
 | `certificateIdentityRegexp` | CodeBarometer's release workflow | expected signer; keep the default |
 | `gate` | `fail` | `fail`: pipeline fails when the gate is not passed; `warn`: warning only; `off`: report only |
 | `failOnLicence` | `false` | fail the job when the product license does not allow the scan, instead of a warning |
+| `comment` | `true` | create or update the pull request comment |
+| `status` | `true` | set the pull request status `codebarometer/quality-gate` |
+| `path` | `.` | directory to scan, relative to the repository (one component of a monorepo) |
+| `engines` | empty | run only these engines (ids, comma or line separated) |
+| `skipEngines` | empty | do not run these engines, for example `duplication, code-metrics` |
 | `sbomPath` | empty | build SBOM (file, directory or pattern) in the repository, see below |
+| `coverage` | empty | coverage reports (LCOV, Cobertura, JaCoCo, ...), one path or pattern per line |
+| `imports` | empty | reports of other tools to import (SARIF, JUnit, Checkstyle, ESLint), one per line |
+| `historyDays` | `90` | history window in days for history metrics |
+| `backfillMonths` | `0` | also measure the last commit of each of the last N months, for trend lines from the first scan |
+| `language` | empty | `de` or `en` for messages, comment and status; empty: pipeline variable `CB_LANG`, else the setting of your organization |
 | `preSteps` | empty | steps before the scan, e.g. download an SBOM artifact or log in to your own registry |
 | `dependsOn`, `pool` | none, `ubuntu-latest` | job settings |
 
 ## Language
 
-Messages of the template, the pull request comment and the status follow the pipeline variable `CB_LANG`: `en` for
-English, `de` for German. Without the variable the scanner uses the report language of your organization on the
-platform; messages the template writes before the scanner runs are German then. Set `CB_LANG: en` in your pipeline
-variables for English throughout.
+Messages of the template, the pull request comment and the status follow the parameter `language` or the pipeline
+variable `CB_LANG`: `en` for English, `de` for German. Without either the scanner uses the report language of your
+organization on the platform; messages the template writes before the scanner runs are German then.
+
+## Configuration in the repository
+
+Settings that belong to the code, not to the pipeline, go into `.cb.yml` at the root of your repository: gate
+conditions, excluded paths, engine settings and switching engines on or off for good. The platform's central gate
+policy can override the gate for all repositories. Reference: <https://docs.codebarometer.com/>.
+
+Engine ids for `engines` and `skipEngines`: the scan log lists every engine that was loaded, with its id
+(`Loaded engines: gitleaks 4, zizmor 1, …`).
 
 ## Transitive dependencies from Maven and Gradle (SBOM)
 

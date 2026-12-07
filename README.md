@@ -1,8 +1,7 @@
 # CodeBarometer CI templates
 
-Templates that add the CodeBarometer scan to your CI pipelines. Each one is a thin wrapper: it pulls the signed
-CodeBarometer scanner image, verifies its signature and starts it. The scanner image does the actual work (scan,
-pull request feedback, quality gate), so the templates stay small and behave the same on every CI system.
+Templates that add the CodeBarometer scan to your CI pipelines. Each one pulls the signed CodeBarometer scanner image,
+verifies its signature and starts the scan.
 
 | CI system | Folder | How to use it |
 |---|---|---|

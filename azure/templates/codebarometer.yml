@@ -1,4 +1,4 @@
-# CodeBarometer scan for Azure Pipelines, v1. Pulls the signed scanner image and starts it; the image does the rest.
+# CodeBarometer scan for Azure Pipelines, v1. Pulls the signed scanner image, verifies it and starts the scan.
 # Usage and parameters: azure/README.md. Within v1 only additive changes are made.
 parameters:
   - { name: serverUrl, type: string, default: '' }                  # empty: pipeline variable CB_SERVER_URL
@@ -12,7 +12,17 @@ parameters:
     default: '^https://github\.com/TreeSolidSystems/codebarometer/\.github/workflows/release\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$'
   - { name: gate, type: string, default: fail, values: [fail, warn, 'off'] }
   - { name: failOnLicence, type: boolean, default: false }
+  - { name: comment, type: boolean, default: true }                 # pull request comment
+  - { name: status, type: boolean, default: true }                  # pull request status codebarometer/quality-gate
+  - { name: path, type: string, default: '.' }                      # directory to scan, relative to the repository
+  - { name: engines, type: string, default: '' }                    # run only these engines (ids, comma or line separated)
+  - { name: skipEngines, type: string, default: '' }                # do not run these engines
   - { name: sbomPath, type: string, default: '' }                   # SBOM file, directory or glob in the repository
+  - { name: coverage, type: string, default: '' }                   # coverage reports, one path or glob per line
+  - { name: imports, type: string, default: '' }                    # reports of other tools (SARIF, JUnit, ...), one per line
+  - { name: historyDays, type: number, default: 90 }
+  - { name: backfillMonths, type: number, default: 0 }
+  - { name: language, type: string, default: '' }                  # de or en; empty: pipeline variable CB_LANG, else the platform setting
   - { name: preSteps, type: stepList, default: [] }
   - { name: dependsOn, type: object, default: [] }
   - { name: pool, type: object, default: { vmImage: ubuntu-latest } }
@@ -30,6 +40,7 @@ jobs:
         - ${{ step }}
       - script: |
           set -eu
+          [ -z "${CB_LANGUAGE:-}" ] || export CB_LANG="$CB_LANGUAGE"
           t() { if [ "${CB_LANG:-}" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
           fail() { echo "##vso[task.logissue type=error]CodeBarometer: $1"; exit "$2"; }
           skip() { echo "##vso[task.logissue type=warning]CodeBarometer: $1"; echo "##vso[task.complete result=SucceededWithIssues;]"; exit 0; }
@@ -70,9 +81,10 @@ jobs:
             -e HOME=/tmp -e CB_TOKEN -e CB_SERVER_URL -e CB_AUTHOR_SALT -e CB_TOKEN_VARIABLE -e CB_LANG -e CB_AZURE_PAT \
             -e CB_AZURE_ITERATION_ID -e TF_BUILD -e SYSTEM_ACCESSTOKEN -e SYSTEM_COLLECTIONURI -e SYSTEM_TEAMPROJECT \
             -e SYSTEM_PULLREQUEST_PULLREQUESTID -e SYSTEM_PULLREQUEST_TARGETBRANCH -e BUILD_REASON -e BUILD_SOURCEBRANCH \
-            -e BUILD_REPOSITORY_PROVIDER -e BUILD_REPOSITORY_NAME -e BUILD_REPOSITORY_ID \
-            -v "$(Build.SourcesDirectory):/workspace:ro" -v "$tmp/cb:/out" --entrypoint python3 "$ref" \
-            /opt/cb/ci/ci_run.py azure --gate "$CB_GATE" --fail-on-licence "$CB_FAIL_ON_LICENCE" --sbom-path "$CB_SBOM_PATH"
+            -e BUILD_REPOSITORY_PROVIDER -e BUILD_REPOSITORY_NAME -e BUILD_REPOSITORY_ID -e CB_GATE -e CB_FAIL_ON_LICENCE \
+            -e CB_COMMENT -e CB_STATUS -e CB_PATH -e CB_ENGINES -e CB_SKIP_ENGINES -e CB_SBOM_PATH -e CB_COVERAGE -e CB_IMPORTS \
+            -e CB_HISTORY_DAYS -e CB_BACKFILL_MONTHS \
+            -v "$(Build.SourcesDirectory):/workspace:ro" -v "$tmp/cb:/out" --entrypoint python3 "$ref" /opt/cb/ci/ci_run.py azure
         displayName: Scan
         env:
           CB_TOKEN: $(${{ parameters.tokenVariable }})
@@ -87,7 +99,17 @@ jobs:
           CB_CERT_IDENTITY: ${{ parameters.certificateIdentityRegexp }}
           CB_GATE: ${{ parameters.gate }}
           CB_FAIL_ON_LICENCE: ${{ parameters.failOnLicence }}
+          CB_COMMENT: ${{ parameters.comment }}
+          CB_STATUS: ${{ parameters.status }}
+          CB_PATH: ${{ parameters.path }}
+          CB_ENGINES: ${{ parameters.engines }}
+          CB_SKIP_ENGINES: ${{ parameters.skipEngines }}
           CB_SBOM_PATH: ${{ parameters.sbomPath }}
+          CB_COVERAGE: ${{ parameters.coverage }}
+          CB_IMPORTS: ${{ parameters.imports }}
+          CB_HISTORY_DAYS: ${{ parameters.historyDays }}
+          CB_BACKFILL_MONTHS: ${{ parameters.backfillMonths }}
+          CB_LANGUAGE: ${{ parameters.language }}
       - publish: $(CB_OUT)
         artifact: codebarometer-$(System.JobAttempt)
         displayName: Publish result

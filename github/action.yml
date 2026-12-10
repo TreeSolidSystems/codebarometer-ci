@@ -69,7 +69,7 @@ runs:
 
     - if: steps.login.outputs.password != ''
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-      with: { registry: "${{ steps.login.outputs.registry }}", username: "${{ steps.login.outputs.username }}", password: "${{ steps.login.outputs.password }}" }
+      with: { registry: "${{ steps.login.outputs.registry }}", username: "${{ steps.login.outputs.username }}", password: "${{ steps.login.outputs.password }}", ecr: "false" }
 
     - if: steps.login.outputs.skip != 'true' && inputs.verify-signature == 'true'
       uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -87,9 +87,9 @@ runs:
         CB_SERVER_URL: ${{ inputs.server-url }}
         CB_AUTHOR_SALT: ${{ inputs.author-salt }}
         CB_LANG: ${{ inputs.language }}
-        CB_PR_NUMBER: ${{ github.event.pull_request.number }}
-        CB_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        CB_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        CB_PR_NUMBER: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+        CB_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+        CB_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.workflow_run.pull_requests[0].base.ref }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         CB_FAIL_ON_GATE: ${{ inputs.fail-on-gate }}
         CB_FAIL_ON_LICENCE: ${{ inputs.fail-on-licence }}

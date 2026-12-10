@@ -34,8 +34,9 @@ Prerequisites:
 1. **Secrets** `CODEBAROMETER_TOKEN` (runner token from the CodeBarometer web interface, one per repository) and
    `CODEBAROMETER_AUTHOR_SALT` (the same value in all repositories). On the GitHub Free plan, organization secrets do
    not reach private repositories: store them as repository secrets there.
-2. **A Linux runner with Docker.** GitHub-hosted `ubuntu-latest` works. Windows and macOS runners are not supported;
-   run the scan in a job of its own.
+2. **A Linux runner with Docker.** GitHub-hosted `ubuntu-latest` works. The action does not run on Windows or macOS
+   runners; build there and scan in a Linux job of its own, which takes the reports over as an artifact
+   ([`examples/windows-build.yml`](examples/windows-build.yml)).
 3. **Permissions** `checks: write` and `pull-requests: write` for the check run and the comment. Pull requests from
    forks get a read-only token: check run and comment are then skipped with a warning, the gate still applies.
 
@@ -49,8 +50,8 @@ Prerequisites:
    reaches it only as the environment variable `CB_TOKEN`.
 4. Upload the result (JSON, SARIF, Markdown) as the artifact `codebarometer`.
 
-The scan covers the whole repository and reports to the pull request of a `pull_request` event; other events
-(`push`, `schedule`, `workflow_dispatch`) scan without a pull request.
+The scan covers the whole repository and reports to the pull request of a `pull_request` event, or of the
+`workflow_run` that started it; other events (`push`, `schedule`, `workflow_dispatch`) scan without a pull request.
 
 ## Inputs
 

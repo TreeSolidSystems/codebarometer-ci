@@ -38,9 +38,10 @@ jobs:
       serverUrl: https://<instance>.codebarometer.com
 ```
 
-Examples: [`examples/azure-pipelines.yml`](examples/azure-pipelines.yml) (the scan alone) and
+Examples: [`examples/azure-pipelines.yml`](examples/azure-pipelines.yml) (the scan alone),
 [`examples/windows-build-with-sbom.yml`](examples/windows-build-with-sbom.yml) (a Windows build that hands its SBOM to the
-scan).
+scan) and [`examples/windows-dotnet-tests.yml`](examples/windows-dotnet-tests.yml) (a .NET build on Windows that hands
+coverage, test results and SBOM to the scan).
 
 Prerequisites:
 
@@ -92,12 +93,13 @@ expected interval, the web interface shows "Pipeline not reporting".
 | `skipEngines` | empty | do not run these engines, for example `duplication, code-metrics` |
 | `sbomPath` | empty | build SBOM (file, directory or pattern) in the repository, see below |
 | `coverage` | empty | coverage reports (LCOV, Cobertura, JaCoCo, ...), one path or pattern per line |
-| `imports` | empty | reports of other tools to import (SARIF, JUnit, Checkstyle, ESLint), one per line |
+| `imports` | empty | reports of other tools to import (SARIF, JUnit, TRX, Checkstyle, ESLint), one per line |
 | `historyDays` | `90` | history window in days for history metrics |
 | `backfillMonths` | `0` | also measure the last commit of each of the last N months, for trend lines from the first scan |
 | `language` | empty | `de` or `en` for messages, comment and status; empty: pipeline variable `CB_LANG`, else the setting of your organization |
 | `preSteps` | empty | steps before the scan, e.g. download an SBOM artifact or log in to your own registry |
 | `dependsOn`, `pool` | none, `ubuntu-latest` | job settings |
+| `condition` | `succeeded()` | condition of the scan job; `succeededOrFailed()` also scans after failed tests in a job it depends on |
 
 ## Language
 

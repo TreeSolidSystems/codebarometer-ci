@@ -1,0 +1,60 @@
+# Example: a .NET build and test on a Windows agent that hands its coverage, test results and SBOM to the CodeBarometer
+# scan, which runs in its own Linux job of the same pipeline.
+# Secret pipeline variables (or a variable group): CODEBAROMETER_TOKEN (runner token), CODEBAROMETER_AUTHOR_SALT.
+# The test projects need the package coverlet.collector (part of the xUnit, NUnit and MSTest project templates).
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+schedules:
+  - cron: "30 2 * * 0"
+    displayName: CodeBarometer weekly scan
+    branches:
+      include: [main]
+    always: true
+
+resources:
+  repositories:
+    - repository: cb
+      type: github
+      name: TreeSolidSystems/codebarometer-ci
+      ref: refs/tags/v1
+      endpoint: codebarometer-github
+
+jobs:
+  - job: build
+    displayName: Build and test (Windows)
+    pool:
+      vmImage: windows-latest
+    steps:
+      - checkout: self
+      - script: >-
+          dotnet test MySolution.sln --collect:"XPlat Code Coverage" --logger trx
+          --results-directory "$(Build.SourcesDirectory)\cb-reports"
+        displayName: Test with coverage (coverlet) and test results (TRX)
+      - script: |
+          dotnet tool install --global CycloneDX
+          dotnet-CycloneDX MySolution.sln -o "$(Build.SourcesDirectory)\cb-reports" -F Json -fn bom.json
+        displayName: SBOM (CycloneDX)
+        condition: succeededOrFailed()
+      - publish: $(Build.SourcesDirectory)/cb-reports
+        artifact: cb-reports
+        condition: succeededOrFailed()
+
+  - template: azure/templates/codebarometer.yml@cb
+    parameters:
+      serverUrl: https://acme.codebarometer.com
+      dependsOn: [build]
+      condition: succeededOrFailed()
+      preSteps:
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            artifact: cb-reports
+            path: $(Build.SourcesDirectory)/.cb-reports
+      coverage: .cb-reports/**/coverage.cobertura.xml
+      imports: .cb-reports/**/*.trx
+      sbomPath: .cb-reports/bom.json

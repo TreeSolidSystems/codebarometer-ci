@@ -25,6 +25,7 @@ parameters:
   - { name: language, type: string, default: '' }                  # de or en; empty: pipeline variable CB_LANG, else the platform setting
   - { name: preSteps, type: stepList, default: [] }
   - { name: dependsOn, type: object, default: [] }
+  - { name: condition, type: string, default: succeeded() }        # succeededOrFailed(): scan also after failed tests
   - { name: pool, type: object, default: { vmImage: ubuntu-latest } }
 
 jobs:
@@ -32,6 +33,7 @@ jobs:
     displayName: CodeBarometer
     pool: ${{ parameters.pool }}
     dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.condition }}
     steps:
       - checkout: self
         fetchDepth: "0"
@@ -80,7 +82,7 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp:rw,exec,nosuid,size=2g --cap-drop ALL --security-opt no-new-privileges \
             -e HOME=/tmp -e CB_TOKEN -e CB_SERVER_URL -e CB_AUTHOR_SALT -e CB_TOKEN_VARIABLE -e CB_LANG -e CB_AZURE_PAT \
             -e CB_AZURE_ITERATION_ID -e TF_BUILD -e SYSTEM_ACCESSTOKEN -e SYSTEM_COLLECTIONURI -e SYSTEM_TEAMPROJECT \
-            -e SYSTEM_PULLREQUEST_PULLREQUESTID -e SYSTEM_PULLREQUEST_TARGETBRANCH -e BUILD_REASON -e BUILD_SOURCEBRANCH \
+            -e SYSTEM_PULLREQUEST_PULLREQUESTID -e SYSTEM_PULLREQUEST_TARGETBRANCH -e SYSTEM_PULLREQUEST_SOURCEBRANCH -e BUILD_REASON -e BUILD_SOURCEBRANCH \
             -e BUILD_REPOSITORY_PROVIDER -e BUILD_REPOSITORY_NAME -e BUILD_REPOSITORY_ID -e CB_GATE -e CB_FAIL_ON_LICENCE \
             -e CB_COMMENT -e CB_STATUS -e CB_PATH -e CB_ENGINES -e CB_SKIP_ENGINES -e CB_SBOM_PATH -e CB_COVERAGE -e CB_IMPORTS \
             -e CB_HISTORY_DAYS -e CB_BACKFILL_MONTHS \
